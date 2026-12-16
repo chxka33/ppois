@@ -1,0 +1,147 @@
+name: Lab 4 CI/CD
+
+on:
+  push:
+    paths:
+      - "lab4/**"
+      - ".github/workflows/lab4.yml"
+  pull_request:
+    paths:
+      - "lab4/**"
+      - ".github/workflows/lab4.yml"
+
+permissions:
+    contents: write
+
+jobs:
+  test:
+    name: Build, test, coverage and lint (macOS)
+    runs-on: macos-latest
+
+    steps:
+        - name: Checkout repository
+          uses: actions/checkout@v4
+
+        - name: Install dependencies
+          run: brew install gcovr llvm
+
+        - name: Configure sort
+          run: |
+           cmake \
+             -S lab4/sorting \
+             -B lab4/sorting/build \
+             -DCMAKE_BUILD_TYPE=Debug \
+             -DENABLE_COVERAGE=ON \
+             -DCMAKE_EXPORT_COMPILE_COMMANDS=ON
+
+        - name: Lint sort
+          working-directory: lab4/sorting
+          run: |
+            "$(brew --prefix llvm)/bin/clang-tidy" -p build \
+              --checks='-*,clang-analyzer-*' \
+              --warnings-as-errors='clang-analyzer-*' \
+              src/*.cpp cli/main.cpp
+
+        - name: Build sort
+          run: cmake --build lab4/sorting/build --parallel
+
+        - name: Test sort
+          run: ctest --test-dir lab4/sorting/build --output-on-failure
+
+        - name: Coverage sort
+          working-directory: lab4/sorting
+          run: |
+            gcovr -r . \
+              --gcov-executable "xcrun llvm-cov gcov" \
+              --filter 'src/' \
+              --print-summary \
+              --fail-under-line 90 \
+              build
+
+        - name: Configure graph
+          run: |
+           cmake \
+             -S lab4/graph \
+             -B lab4/graph/build \
+             -DCMAKE_BUILD_TYPE=Debug \
+             -DENABLE_COVERAGE=ON \
+             -DCMAKE_EXPORT_COMPILE_COMMANDS=ON
+
+        - name: Lint graph
+          working-directory: lab4/graph
+          run: |
+            "$(brew --prefix llvm)/bin/clang-tidy" -p build \
+              --checks='-*,clang-analyzer-*' \
+              --warnings-as-errors='clang-analyzer-*' \
+              cli/main.cpp
+
+        - name: Build graph
+          run: cmake --build lab4/graph/build --parallel
+
+        - name: Test graph
+          run: ctest --test-dir lab4/graph/build --output-on-failure
+
+        - name: Coverage graph
+          working-directory: lab4/graph
+          run: |
+            gcovr -r . \
+              --gcov-executable "xcrun llvm-cov gcov" \
+              --filter 'src/' \
+              --print-summary \
+              --fail-under-line 90 \
+              build
+
+        - name: Build Release binaries
+          run: |
+            cmake \
+              -S lab4/sorting \
+              -B lab4/sorting/build-release \
+              -DCMAKE_BUILD_TYPE=Release
+            cmake --build lab4/sorting/build-release --parallel \
+              --target sorting_cli
+
+            cmake \
+              -S lab4/graph \
+              -B lab4/graph/build-release \
+              -DCMAKE_BUILD_TYPE=Release
+            cmake --build lab4/graph/build-release --parallel \
+              --target graph_cli
+
+        - name: Prepare release files
+          run: |
+            mkdir -p release
+            cp lab4/sorting/build-release/sorting_cli release/sorting_cli
+            cp lab4/graph/build-release/graph_cli release/graph_cli
+
+        - name: Create archive
+          run: tar -czf lab4.tar.gz -C release .
+
+        - name: Upload build artifact
+          uses: actions/upload-artifact@v4
+          with:
+            name: lab4
+            path: lab4.tar.gz
+
+            
+
+
+  release:
+    name: Create GitHub Release
+    needs: test
+    if: github.event_name == 'push' && github.ref == 'refs/heads/main'
+    runs-on: macos-latest
+
+    steps:
+        - name: Download artifact
+          uses: actions/download-artifact@v4
+          with:
+            name: lab4
+            path: release
+
+        - name: Create Release
+          uses: softprops/action-gh-release@v2
+          with: 
+            tag_name: lab4-${{ github.run_number }}
+            name: Lab 4 ${{ github.run_number }}
+            generate_release_notes: true
+            files: release/lab4.tar.gz
